@@ -229,6 +229,56 @@
             margin-bottom: 25px;
         }
 
+        .schedule-settings {
+            background: #e3f2fd;
+            border: 1px solid #90caf9;
+            padding: 15px;
+            border-radius: 8px;
+            margin-bottom: 25px;
+        }
+
+        .schedule-settings h3 {
+            margin: 0 0 8px;
+            font-size: 15px;
+            color: #1565c0;
+        }
+
+        .schedule-settings p {
+            margin: 0 0 12px;
+            color: #455a64;
+            font-size: 13px;
+        }
+
+        .weekly-goal-setting,
+        .day-hours-setting {
+            display: flex;
+            align-items: center;
+            justify-content: space-between;
+            gap: 12px;
+            margin-top: 8px;
+        }
+
+        .weekly-goal-setting input,
+        .day-hours-setting input {
+            width: 100px;
+            padding: 8px 10px;
+            border: 1px solid #90caf9;
+            border-radius: 4px;
+            font: inherit;
+        }
+
+        .weekly-goal-setting input:focus,
+        .day-hours-setting input:focus {
+            outline: 2px solid #1976d2;
+            outline-offset: 1px;
+        }
+
+        .day-hours-settings {
+            margin-top: 14px;
+            padding-top: 12px;
+            border-top: 1px solid #bbdefb;
+        }
+
         .manual-entry-section h3 {
             margin: 0 0 15px 0;
             font-size: 14px;
@@ -584,7 +634,7 @@
         </div>
         <div class="progress-stats">
             <div class="stat-box">
-                <div class="stat-label">Baseline Goal</div>
+                <div class="stat-label">Weekly Goal</div>
                 <div class="stat-value baseline" id="baselineTarget">220</div>
             </div>
             <div class="stat-box">
@@ -597,6 +647,17 @@
             </div>
         </div>
     </div>
+
+    <section class="schedule-settings" aria-labelledby="scheduleSettingsTitle">
+        <h3 id="scheduleSettingsTitle">Customize your weekly schedule</h3>
+        <p>Set your weekly event goal and planned hours. Hourly targets adjust automatically to reach the goal by your final work hour.</p>
+        <p id="scheduleWarning" hidden></p>
+        <label class="weekly-goal-setting" for="weeklyGoal">
+            <span>Weekly goal</span>
+            <input id="weeklyGoal" type="number" min="1" step="1" value="220" required>
+        </label>
+        <div class="day-hours-settings" id="dayHoursSettings" aria-label="Planned hours per day"></div>
+    </section>
 
     <!-- Manual Entry Section -->
     <div class="manual-entry-section">
@@ -628,12 +689,12 @@
     </div>
     
     <div class="stats">
-        <span>Completed: <span id="completedCount">0</span> / 220</span>
+        <span>Completed: <span id="completedCount">0</span> / <span id="weeklyGoalDisplay">220</span></span>
         <span id="percentLabel">0%</span>
     </div>
 
     <div class="info-note">
-        1 Block = 2 Hours
+        Each checkbox represents up to 1 work hour. Hourly event targets add up to your weekly goal.
     </div>
 
     <div id="trackerForm" role="region" aria-label="Daily event tracking blocks"></div>
@@ -649,23 +710,25 @@
     // Configuration constants
     const CONFIG = {
         TOTAL_WEEKLY_TARGET: 220,
-        STRETCH_TARGET: 250,
+        STRETCH_GOAL_OFFSET: 30,
         FOCUS_TIME_MINUTES: 25,
         BREAK_TIME_MINUTES: 5,
         STORAGE_PREFIX: 'adhd_tracker_block_',
-        MANUAL_EVENTS_KEY: 'adhd_tracker_manual_events'
+        MANUAL_EVENTS_KEY: 'adhd_tracker_manual_events',
+        SETTINGS_KEY: 'production_tracker_schedule_settings'
     };
 
-    const scheduleData = [
-        { day: "Monday", hours: 10, target: 55, blocks: [11, 11, 11, 11, 11] },
-        { day: "Tuesday", hours: 10, target: 55, blocks: [11, 11, 11, 11, 11] },
-        { day: "Wednesday", hours: 9, target: 50, blocks: [11, 11, 11, 11, 6] },
-        { day: "Thursday", hours: 7, target: 39, blocks: [11, 11, 11, 6] },
-        { day: "Friday", hours: 4, target: 21, blocks: [11, 10] }
+    const DEFAULT_SCHEDULE = [
+        { day: "Monday", hours: 10 },
+        { day: "Tuesday", hours: 10 },
+        { day: "Wednesday", hours: 9 },
+        { day: "Thursday", hours: 7 },
+        { day: "Friday", hours: 4 }
     ];
 
     const container = document.getElementById('trackerForm');
-    let globalBlockIndex = 0;
+    let weeklyGoal = CONFIG.TOTAL_WEEKLY_TARGET;
+    let scheduleData = DEFAULT_SCHEDULE.map(day => ({ ...day }));
 
     // Timer state
     let timerInterval = null;
@@ -674,40 +737,140 @@
     let lastDisplayedTime = timeRemaining;
 
     /**
+     * Load saved goal and work hours, retaining defaults if storage is unavailable or invalid.
+     */
+    function loadScheduleSettings() {
+        try {
+            const savedSettings = JSON.parse(localStorage.getItem(CONFIG.SETTINGS_KEY));
+            if (savedSettings && Number.isInteger(savedSettings.weeklyGoal) && savedSettings.weeklyGoal > 0) {
+                weeklyGoal = savedSettings.weeklyGoal;
+            }
+            if (savedSettings && Array.isArray(savedSettings.hours) && savedSettings.hours.length === DEFAULT_SCHEDULE.length) {
+                scheduleData = DEFAULT_SCHEDULE.map((day, index) => {
+                    const hours = savedSettings.hours[index];
+                    return {
+                        ...day,
+                        hours: Number.isFinite(hours) && hours >= 0 && hours <= 24
+                            ? Math.round(hours * 4) / 4
+                            : day.hours
+                    };
+                });
+            }
+        } catch (error) {
+            console.warn('Could not load saved schedule settings:', error);
+        }
+
+        document.getElementById('weeklyGoal').value = weeklyGoal;
+        document.getElementById('dayHoursSettings').innerHTML = scheduleData.map((day, index) => `
+            <label class="day-hours-setting" for="hours-${index}">
+                <span>${day.day} hours</span>
+                <input id="hours-${index}" type="number" min="0" max="24" step="0.25" value="${day.hours}" required>
+            </label>
+        `).join('');
+    }
+
+    /**
+     * Apply editable settings and regenerate the hour-by-hour schedule.
+     */
+    function updateScheduleSettings() {
+        const goalInput = document.getElementById('weeklyGoal');
+        const hourInputs = scheduleData.map((_, index) => document.getElementById(`hours-${index}`));
+        if (!goalInput.checkValidity() || hourInputs.some(input => !input || !input.checkValidity())) {
+            return;
+        }
+
+        weeklyGoal = Number(goalInput.value);
+        scheduleData = scheduleData.map((day, index) => ({
+            ...day,
+            hours: Number(hourInputs[index].value)
+        }));
+
+        try {
+            localStorage.setItem(CONFIG.SETTINGS_KEY, JSON.stringify({
+                weeklyGoal,
+                hours: scheduleData.map(day => day.hours)
+            }));
+        } catch (error) {
+            console.warn('Could not save schedule settings:', error);
+        }
+
+        generateTrackerHTML();
+        loadSavedState();
+    }
+
+    /**
+     * Divide the goal proportionally across all scheduled work hours.
+     * Cumulative rounding ensures the final work hour lands exactly on the weekly goal.
+     */
+    function getHourlyTargets(totalHours) {
+        if (totalHours === 0) {
+            return scheduleData.map(() => []);
+        }
+
+        let elapsedHours = 0;
+        return scheduleData.map(day => {
+            const blocks = [];
+            let remainingHours = day.hours;
+
+            while (remainingHours > 0) {
+                const blockHours = Math.min(1, remainingHours);
+                const previousTarget = Math.round((elapsedHours / totalHours) * weeklyGoal);
+                elapsedHours += blockHours;
+                const cumulativeTarget = Math.round((elapsedHours / totalHours) * weeklyGoal);
+                blocks.push({ hours: blockHours, target: cumulativeTarget - previousTarget });
+                remainingHours = Math.max(0, remainingHours - blockHours);
+            }
+
+            return blocks;
+        });
+    }
+
+    /**
      * Generate tracker HTML for all days
      */
     function generateTrackerHTML() {
-        scheduleData.forEach(dayData => {
+        container.innerHTML = '';
+        const totalHours = scheduleData.reduce((total, day) => total + day.hours, 0);
+        const hourlyTargets = getHourlyTargets(totalHours);
+        let weeklyRunningTotal = 0;
+        const warning = document.getElementById('scheduleWarning');
+        warning.hidden = totalHours > 0;
+        warning.textContent = totalHours > 0 ? '' : 'Enter at least one planned work hour to calculate your weekly targets.';
+
+        scheduleData.forEach((dayData, dayIndex) => {
+            const dayBlocks = hourlyTargets[dayIndex];
+            const dayTarget = dayBlocks.reduce((total, block) => total + block.target, 0);
             let dayHtml = `
                 <div class="day-section">
                     <div class="day-title">
                         ${dayData.day}
-                        <span class="hours-tag">${dayData.hours} Hours (Goal: ${dayData.target})</span>
+                        <span class="hours-tag">${dayData.hours} Hours (Goal: ${dayTarget})</span>
                     </div>
                     <div class="day-blocks">
             `;
 
-            let dynamicTotal = 0;
-            dayData.blocks.forEach((blockValue, bIndex) => {
-                dynamicTotal += blockValue;
-                let labelText = `Block ${bIndex + 1}: Process ${blockValue} events (Running Total: ${dynamicTotal})`;
-                if (dynamicTotal === dayData.target) {
+            dayBlocks.forEach((block, bIndex) => {
+                weeklyRunningTotal += block.target;
+                const blockId = `${dayIndex}-${bIndex}`;
+                const durationLabel = block.hours === 1 ? '1 hour' : `${block.hours} hours`;
+                let labelText = `Hour ${bIndex + 1} (${durationLabel}): Process ${block.target} events (Weekly total: ${weeklyRunningTotal})`;
+                if (weeklyRunningTotal === weeklyGoal) {
                     labelText += " ✨";
                 }
 
                 dayHtml += `
-                    <div class="block-item" id="item-${globalBlockIndex}">
+                    <div class="block-item" id="item-${blockId}">
                         <input 
                             type="checkbox" 
-                            id="check-${globalBlockIndex}" 
-                            data-value="${blockValue}" 
-                            onchange="updateProgress(${globalBlockIndex})"
+                            id="check-${blockId}"
+                            data-value="${block.target}"
+                            data-storage-key="${CONFIG.STORAGE_PREFIX}${blockId}"
+                            onchange="updateProgress('${blockId}')"
                             aria-label="${labelText}"
                         >
-                        <label for="check-${globalBlockIndex}">${labelText}</label>
+                        <label for="check-${blockId}">${labelText}</label>
                     </div>
                 `;
-                globalBlockIndex++;
             });
 
             dayHtml += `
@@ -716,6 +879,8 @@
             `;
             container.innerHTML += dayHtml;
         });
+
+        document.getElementById('weeklyGoalDisplay').innerText = weeklyGoal;
     }
 
     /**
@@ -848,16 +1013,14 @@
     function loadSavedState() {
         // Safely handle localStorage access
         try {
-            for (let i = 0; i < globalBlockIndex; i++) {
-                const isChecked = localStorage.getItem(`${CONFIG.STORAGE_PREFIX}${i}`) === 'true';
-                const checkbox = document.getElementById(`check-${i}`);
-                const wrapper = document.getElementById(`item-${i}`);
-
-                if (checkbox && isChecked) {
+            document.querySelectorAll('#trackerForm input[type="checkbox"]').forEach(checkbox => {
+                const isChecked = localStorage.getItem(checkbox.dataset.storageKey) === 'true';
+                const wrapper = checkbox.closest('.block-item');
+                if (isChecked) {
                     checkbox.checked = true;
                     wrapper.classList.add('checked');
                 }
-            }
+            });
         } catch (error) {
             console.warn('localStorage not available:', error);
         }
@@ -867,14 +1030,15 @@
     /**
      * Update progress when checkbox state changes
      */
-    function updateProgress(index) {
-        const wrapper = document.getElementById(`item-${index}`);
-        const checkbox = document.getElementById(`check-${index}`);
+    function updateProgress(blockId) {
+        const wrapper = document.getElementById(`item-${blockId}`);
+        const checkbox = document.getElementById(`check-${blockId}`);
+        const storageKey = checkbox.dataset.storageKey;
 
         if (checkbox.checked) {
             wrapper.classList.add('checked');
             try {
-                localStorage.setItem(`${CONFIG.STORAGE_PREFIX}${index}`, 'true');
+                localStorage.setItem(storageKey, 'true');
             } catch (error) {
                 console.warn('localStorage quota exceeded:', error);
             }
@@ -882,7 +1046,7 @@
         } else {
             wrapper.classList.remove('checked');
             try {
-                localStorage.setItem(`${CONFIG.STORAGE_PREFIX}${index}`, 'false');
+                localStorage.setItem(storageKey, 'false');
             } catch (error) {
                 console.warn('localStorage quota exceeded:', error);
             }
@@ -1000,10 +1164,8 @@
         document.getElementById('progressNumber').innerText = currentTotal;
         document.getElementById('completedCount').innerText = currentTotal;
 
-        const percentage = Math.min(
-            Math.round((currentTotal / CONFIG.TOTAL_WEEKLY_TARGET) * 100),
-            100
-        );
+        const stretchGoal = weeklyGoal + CONFIG.STRETCH_GOAL_OFFSET;
+        const percentage = Math.min(Math.round((currentTotal / weeklyGoal) * 100), 100);
 
         // Update circular progress
         const circumference = 2 * Math.PI * 90; // radius = 90
@@ -1016,22 +1178,23 @@
 
         // Update stats
         document.getElementById('percentLabel').innerText = `${percentage}%`;
-        document.getElementById('baselineTarget').innerText = CONFIG.TOTAL_WEEKLY_TARGET;
-        document.getElementById('stretchTarget').innerText = CONFIG.STRETCH_TARGET;
+        document.getElementById('baselineTarget').innerText = weeklyGoal;
+        document.getElementById('stretchTarget').innerText = stretchGoal;
+        document.getElementById('weeklyGoalDisplay').innerText = weeklyGoal;
 
         // Calculate pace delta
-        const paceDelta = currentTotal - CONFIG.TOTAL_WEEKLY_TARGET;
+        const paceDelta = currentTotal - weeklyGoal;
         const paceDeltaEl = document.getElementById('paceDelta');
         paceDeltaEl.innerText = (paceDelta >= 0 ? '+' : '') + paceDelta;
         paceDeltaEl.style.color = paceDelta >= 0 ? '#4caf50' : '#e53935';
 
         // Check for baseline completion
-        if (currentTotal >= CONFIG.TOTAL_WEEKLY_TARGET && triggerConfetti) {
+        if (currentTotal >= weeklyGoal && triggerConfetti) {
             showCompletionMessage();
-            if (currentTotal >= CONFIG.STRETCH_TARGET) {
+            if (currentTotal >= stretchGoal) {
                 fireConfettiShower();
             }
-        } else if (currentTotal < CONFIG.TOTAL_WEEKLY_TARGET) {
+        } else if (currentTotal < weeklyGoal) {
             document.getElementById('completionMessage').classList.remove('show');
         }
     }
@@ -1072,13 +1235,16 @@
     function resetTracker() {
         if (confirm("Are you sure you want to clear your current progress? This will reset all your checkmarks and manual entries.")) {
             try {
-                for (let i = 0; i < globalBlockIndex; i++) {
-                    localStorage.removeItem(`${CONFIG.STORAGE_PREFIX}${i}`);
-                    const checkbox = document.getElementById(`check-${i}`);
-                    const wrapper = document.getElementById(`item-${i}`);
-                    if (checkbox) checkbox.checked = false;
-                    if (wrapper) wrapper.classList.remove('checked');
+                for (let i = localStorage.length - 1; i >= 0; i--) {
+                    const key = localStorage.key(i);
+                    if (key && key.startsWith(CONFIG.STORAGE_PREFIX)) {
+                        localStorage.removeItem(key);
+                    }
                 }
+                document.querySelectorAll('#trackerForm input[type="checkbox"]').forEach(checkbox => {
+                    checkbox.checked = false;
+                    checkbox.closest('.block-item').classList.remove('checked');
+                });
                 localStorage.removeItem(CONFIG.MANUAL_EVENTS_KEY);
                 calculateTotals(false);
             } catch (error) {
@@ -1089,8 +1255,21 @@
 
     // Initialize on page load
     window.addEventListener('DOMContentLoaded', () => {
+        loadScheduleSettings();
         generateTrackerHTML();
         loadSavedState();
+        const weeklyGoalInput = document.getElementById('weeklyGoal');
+        const dayHoursSettings = document.getElementById('dayHoursSettings');
+        weeklyGoalInput.addEventListener('input', updateScheduleSettings);
+        dayHoursSettings.addEventListener('input', updateScheduleSettings);
+        weeklyGoalInput.addEventListener('change', () => {
+            if (!weeklyGoalInput.checkValidity()) weeklyGoalInput.reportValidity();
+        });
+        dayHoursSettings.addEventListener('change', event => {
+            if (event.target instanceof HTMLInputElement && !event.target.checkValidity()) {
+                event.target.reportValidity();
+            }
+        });
         updateTimerDisplay();
     });
 </script>
